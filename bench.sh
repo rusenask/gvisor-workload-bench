@@ -10,7 +10,7 @@ CPUS="0-15"
 ROUNDS=3
 INCLUDE_NATIVE=1
 EXTRA_FLAGS=""
-WORKLOAD_LIST="vitest-threads,vitest-single,go-test,golangci-cold,fio-tmpfs-16t,hackbench-pipes,memcached-16t,http-loopback-16c"
+WORKLOAD_LIST="vitest-threads,vitest-single,go-test,golangci-cold,fio-tmpfs-16t,hackbench-pipes,memcached-16t,http-loopback-16c,cpython-ripgrep,cpython-ruff,python-cold-import,uvicorn-fastapi-8w"
 declare -a RUNTIMES=()
 
 while [[ $# -gt 0 ]]; do
@@ -32,7 +32,7 @@ Usage: sudo ./bench.sh [options] --runtime label=/path/to/runsc [--runtime ...]
   --fs MODE              erofs-overlay or gofer-overlay (default: erofs-overlay)
   --cpus LIST            taskset CPU list (default: 0-15)
   --rounds N             Interleaved rounds (default: 3)
-  --workloads LIST       Comma-separated workloads (default: vitest-threads,vitest-single,go-test,golangci-cold,fio-tmpfs-16t,hackbench-pipes,memcached-16t,http-loopback-16c)
+  --workloads LIST       Comma-separated workloads (default: all 12 workloads)
   --no-native            Skip native Linux baseline
   --extra-flags FLAGS    Extra flags passed to runsc
 USAGE
@@ -165,6 +165,14 @@ workload_cmd() {
       echo "rm -f /tmp/mc.sock && memcached -u root -t 16 -c 256 -s /tmp/mc.sock & MPID=\$!; trap 'kill -9 \$MPID 2>/dev/null || true; wait \$MPID 2>/dev/null || true; rm -f /tmp/mc.sock' EXIT; $root/tools/bin/mcbench -net unix -addr /tmp/mc.sock -workers 16 -ops 200000" ;;
     http-loopback-16c)
       echo "$root/tools/bin/httpbench -workers 16 -requests 64000" ;;
+    cpython-ripgrep)
+      echo "for i in 1 2 3 4 5; do rg -j 16 --no-ignore --stats PyObject $root/repos/cpython >/tmp/rg.out; done && tail -n 10 /tmp/rg.out && rm -f /tmp/rg.out" ;;
+    cpython-ruff)
+      echo "for i in 1 2 3; do $root/tools/bin/ruff check --no-cache --exit-zero --statistics $root/repos/cpython/Lib >/tmp/ruff.out; done && cat /tmp/ruff.out && rm -f /tmp/ruff.out" ;;
+    python-cold-import)
+      echo "for i in 1 2 3 4 5; do $root/pyvenv/bin/python3 -c \"import fastapi, pydantic, uvicorn, numpy; print('import_ok', numpy.__version__)\"; done" ;;
+    uvicorn-fastapi-8w)
+      echo "$root/pyvenv/bin/python3 -m uvicorn fastapi_app:app --app-dir $root/apps --host 127.0.0.1 --port 18080 --workers 8 --log-level error & UPID=\$!; trap 'kill -9 \$UPID 2>/dev/null || true; pkill -9 -P \$UPID 2>/dev/null || true; wait \$UPID 2>/dev/null || true' EXIT; $root/tools/bin/httpbench -url http://127.0.0.1:18080/items/42 -workers 32 -requests 12000" ;;
     *) echo "Unknown workload: $w" >&2; exit 1 ;;
   esac
 }
@@ -177,7 +185,10 @@ expected_marker() {
     fio-tmpfs-16t) echo "READ: bw=" ;;
     hackbench-pipes) echo "Time:" ;;
     memcached-16t) echo "mcbench_ok" ;;
-    http-loopback-16c) echo "httpbench_ok" ;;
+    http-loopback-16c|uvicorn-fastapi-8w) echo "httpbench_ok" ;;
+    cpython-ripgrep) echo "files searched" ;;
+    cpython-ruff) echo "F405" ;;
+    python-cold-import) echo "import_ok" ;;
   esac
 }
 
