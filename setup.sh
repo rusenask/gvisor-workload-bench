@@ -81,6 +81,15 @@ fi
   go test -count=1 ./... >/dev/null
 )
 
+echo "==> 3b. Build local benchmark drivers (httpbench, mcbench)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+mkdir -p "$STAGE/tools/bin"
+(
+  cd "$SCRIPT_DIR"
+  CGO_ENABLED=0 go build -o "$STAGE/tools/bin/httpbench" ./cmd/httpbench
+  CGO_ENABLED=0 go build -o "$STAGE/tools/bin/mcbench" ./cmd/mcbench
+)
+
 echo "==> 4. Build EROFS image (if mkfs.erofs is installed)"
 if command -v mkfs.erofs >/dev/null 2>&1; then
   rm -f "$WORKDIR/work.erofs"

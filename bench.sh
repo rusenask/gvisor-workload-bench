@@ -10,7 +10,7 @@ CPUS="0-15"
 ROUNDS=3
 INCLUDE_NATIVE=1
 EXTRA_FLAGS=""
-WORKLOAD_LIST="vitest-threads,vitest-single,go-test,golangci-cold"
+WORKLOAD_LIST="vitest-threads,vitest-single,go-test,golangci-cold,fio-tmpfs-16t,hackbench-pipes,memcached-16t,http-loopback-16c"
 declare -a RUNTIMES=()
 
 while [[ $# -gt 0 ]]; do
@@ -32,7 +32,7 @@ Usage: sudo ./bench.sh [options] --runtime label=/path/to/runsc [--runtime ...]
   --fs MODE              erofs-overlay or gofer-overlay (default: erofs-overlay)
   --cpus LIST            taskset CPU list (default: 0-15)
   --rounds N             Interleaved rounds (default: 3)
-  --workloads LIST       Comma-separated workloads (default: vitest-threads,vitest-single,go-test,golangci-cold)
+  --workloads LIST       Comma-separated workloads (default: vitest-threads,vitest-single,go-test,golangci-cold,fio-tmpfs-16t,hackbench-pipes,memcached-16t,http-loopback-16c)
   --no-native            Skip native Linux baseline
   --extra-flags FLAGS    Extra flags passed to runsc
 USAGE
@@ -86,6 +86,7 @@ mounts = [
     {"destination": "/dev", "type": "tmpfs", "source": "tmpfs", "options": ["nosuid", "strictatime", "mode=755", "size=65536k"]},
     {"destination": "/sys", "type": "sysfs", "source": "sysfs", "options": ["nosuid", "noexec", "nodev", "ro"]},
     {"destination": "/tmp", "type": "tmpfs", "source": "tmpfs", "options": ["rw", "nosuid", "nodev"]},
+    {"destination": "/dev/shm", "type": "tmpfs", "source": "tmpfs", "options": ["rw", "nosuid", "nodev"]},
     {"destination": "/usr", "type": "bind", "source": "/usr", "options": ["rbind", "ro"]},
     {"destination": "/bin", "type": "bind", "source": "/bin", "options": ["rbind", "ro"]},
     {"destination": "/lib", "type": "bind", "source": "/lib", "options": ["rbind", "ro"]},
@@ -120,7 +121,7 @@ spec = {
         },
         "args": ["/bin/sh", "-c", cmd],
         "env": [
-            "PATH=/work/tools/go/bin:/work/tools/node/bin:/work/tools/bin:/usr/bin:/bin",
+            "PATH=/work/tools/go/bin:/work/tools/node/bin:/work/tools/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/tmp/home",
             "GOPATH=/work/gopath",
             "GOMODCACHE=/work/gopath/pkg/mod",
@@ -156,6 +157,14 @@ workload_cmd() {
       echo "mkdir -p /tmp/home /tmp/gocache && cd $root/repos/cobra && GOCACHE=/tmp/gocache GOTMPDIR=/tmp $root/tools/go/bin/go test -count=1 -skip TestFailGen ./..." ;;
     golangci-cold)
       echo "mkdir -p /tmp/home /tmp/gocache /tmp/lintcache && cd $root/repos/cobra && GOCACHE=/tmp/gocache GOLANGCI_LINT_CACHE=/tmp/lintcache $root/tools/bin/golangci-lint run ./..." ;;
+    fio-tmpfs-16t)
+      echo "rm -rf /dev/shm/fio-bench && mkdir -p /dev/shm/fio-bench && fio --name=randread --directory=/dev/shm/fio-bench --size=16m --io_size=256m --bs=4k --rw=randread --ioengine=psync --numjobs=16 --group_reporting && rm -rf /dev/shm/fio-bench" ;;
+    hackbench-pipes)
+      echo "hackbench -p -T -g 4 -l 2000" ;;
+    memcached-16t)
+      echo "rm -f /tmp/mc.sock && memcached -u root -t 16 -c 256 -s /tmp/mc.sock & MPID=\$!; trap 'kill -9 \$MPID 2>/dev/null || true; wait \$MPID 2>/dev/null || true; rm -f /tmp/mc.sock' EXIT; $root/tools/bin/mcbench -net unix -addr /tmp/mc.sock -workers 16 -ops 200000" ;;
+    http-loopback-16c)
+      echo "$root/tools/bin/httpbench -workers 16 -requests 64000" ;;
     *) echo "Unknown workload: $w" >&2; exit 1 ;;
   esac
 }
@@ -165,6 +174,10 @@ expected_marker() {
     vitest-threads|vitest-single) echo "545 passed" ;;
     go-test) echo "github.com/spf13/cobra" ;;
     golangci-cold) echo "" ;;
+    fio-tmpfs-16t) echo "READ: bw=" ;;
+    hackbench-pipes) echo "Time:" ;;
+    memcached-16t) echo "mcbench_ok" ;;
+    http-loopback-16c) echo "httpbench_ok" ;;
   esac
 }
 
@@ -181,7 +194,7 @@ run_one() {
     t0="$(date +%s.%N)"
     set +e
     taskset -c "$CPUS" env \
-      PATH="$STAGE/tools/go/bin:$STAGE/tools/node/bin:$STAGE/tools/bin:/usr/bin:/bin" \
+      PATH="$STAGE/tools/go/bin:$STAGE/tools/node/bin:$STAGE/tools/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
       HOME="/tmp/native-home-$$" GOPATH="$STAGE/gopath" GOMODCACHE="$STAGE/gopath/pkg/mod" \
       /bin/sh -c "$cmd" >"$logf" 2>&1
     rc=$?
